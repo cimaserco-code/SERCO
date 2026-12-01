@@ -1370,8 +1370,8 @@ export default function Asistencias() {
 
       {/* Modal Generador de Códigos QR */}
       <Dialog open={qrModalOpen} onOpenChange={setQrModalOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
+        <DialogContent className="max-w-lg w-[95vw] max-h-[90vh] flex flex-col gap-0 p-0 overflow-hidden">
+          <DialogHeader className="px-6 pt-6 pb-3 pr-10 border-b shrink-0">
             <DialogTitle className="flex items-center gap-2 text-lg font-bold">
               <QrCode className="w-5 h-5 text-indigo-600" />
               Generar Códigos QR de Asistencia
@@ -1381,7 +1381,7 @@ export default function Asistencias() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
+          <div className="space-y-4 px-6 py-4 overflow-y-auto flex-1 min-h-0 overscroll-contain">
             {/* Selector de Modo: Todos vs Selección Personalizada */}
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -1606,7 +1606,7 @@ export default function Asistencias() {
             </div>
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter className="px-6 py-4 border-t shrink-0 gap-2 sm:gap-0 bg-background">
             <Button variant="ghost" onClick={() => setQrModalOpen(false)}>
               Cerrar
             </Button>
