@@ -2,8 +2,8 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/lib/supabaseClient";
 import {
-  Camera, CheckCircle2, AlertTriangle, Clock, Shield, Search, RefreshCw,
-  UserCheck, ArrowLeft, Building2, UserX, AlertCircle, Sun, Moon, Sparkles, Calendar
+  Camera, CheckCircle2, Clock, Search, RefreshCw,
+  UserCheck, Building2, AlertCircle, Sparkles, Calendar
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -380,6 +380,12 @@ export default function RegistroAsistenciaQR() {
     checkExistingRecord();
   }, [selectedEmployee, todayStr]);
 
+  // Estado calculado para el turno del guardia a la hora actual
+  const evaluatedStatus = useMemo(() => {
+    if (!selectedEmployee) return null;
+    return evaluateAttendanceState(selectedEmployee.turno, currentTime);
+  }, [selectedEmployee, currentTime]);
+
   // Evaluación de turno y validación de Turno Extra (Doblete)
   const attendanceStatusInfo = useMemo(() => {
     if (!selectedEmployee) return null;
@@ -476,6 +482,12 @@ export default function RegistroAsistenciaQR() {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
 
+      if (!navigator?.mediaDevices?.getUserMedia) {
+        setCameraError("La cámara directa requiere conexión HTTPS o permiso del navegador. Puedes usar el botón de subir foto de tu celular.");
+        setCameraActive(false);
+        return;
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: "user",
@@ -568,12 +580,6 @@ export default function RegistroAsistenciaQR() {
     const clean = searchTerm.toLowerCase();
     return personal.filter((p) => p.nombre_completo.toLowerCase().includes(clean));
   }, [personal, searchTerm]);
-
-  // Estado calculado para el turno del guardia a la hora actual
-  const evaluatedStatus = useMemo(() => {
-    if (!selectedEmployee) return null;
-    return evaluateAttendanceState(selectedEmployee.turno, currentTime);
-  }, [selectedEmployee, currentTime]);
 
   // Procesar registro de asistencia
   const handleSubmitAttendance = async () => {
@@ -1076,7 +1082,9 @@ export default function RegistroAsistenciaQR() {
                     ) : (
                       <div className="p-4 text-center space-y-2">
                         <Camera className="w-10 h-10 text-slate-600 mx-auto" />
-                        <p className="text-xs text-slate-400">Activa la cámara para tomar tu foto de verificación</p>
+                        <p className={`text-xs ${cameraError ? "text-amber-400 font-medium" : "text-slate-400"}`}>
+                          {cameraError || "Activa la cámara para tomar tu foto de verificación"}
+                        </p>
                       </div>
                     )}
                   </div>

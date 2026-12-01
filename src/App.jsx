@@ -33,6 +33,7 @@ import Register from '@/pages/Register';
 import ForgotPassword from '@/pages/ForgotPassword';
 import ResetPassword from '@/pages/ResetPassword';
 import RegistroAsistenciaQR from '@/pages/RegistroAsistenciaQR';
+import ErrorBoundary from '@/components/ErrorBoundary';
 import VersionBadge from "@/components/VersionBadge";
 import ClientLayout from '@/components/cliente/ClientLayout';
 import ClientHome from '@/pages/cliente/ClientHome';
@@ -119,7 +120,9 @@ function App() {
       <QueryClientProvider client={queryClientInstance}>
         <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <ScrollToTop />
-          <AuthenticatedApp />
+          <ErrorBoundary>
+            <AuthenticatedApp />
+          </ErrorBoundary>
           <Toaster />
           <VersionBadge />
         </Router>
