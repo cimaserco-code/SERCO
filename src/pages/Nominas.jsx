@@ -7,7 +7,7 @@ import AccessRestricted from "@/components/AccessRestricted";
 import { 
   ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Calculator, FileText, Save, Calendar, 
   Download, Search, SlidersHorizontal, DollarSign, ArrowUpRight, 
-  ArrowDownRight, Eye, CheckCircle, Info
+  ArrowDownRight, Eye, CheckCircle, Info, Printer, Loader2
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -22,6 +22,7 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { formatUserDisplayName } from "@/lib/userNameFormatting";
 import { resolveEmpleadoNumero, syncAndAssignEmpleadoNumeros } from "@/lib/empleadoNumero";
+import { generateRecibosNominaPDF, buildPeriodoPagoTexto } from "@/lib/reciboNominaTemplate";
 
 export default function Nominas() {
   const { user } = useAuth();
@@ -49,6 +50,16 @@ export default function Nominas() {
 
   // Selected employee for breakdown modal
   const [selectedEmpForModal, setSelectedEmpForModal] = useState(null);
+
+  // Estado para vista previa y descarga/impresión de Recibos de Nómina en PDF
+  const [receiptPreviewOpen, setReceiptPreviewOpen] = useState(false);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState(null);
+  const [receiptPreviewTitle, setReceiptPreviewTitle] = useState("");
+  const [receiptPdfDoc, setReceiptPdfDoc] = useState(null);
+  const [receiptFilename, setReceiptFilename] = useState("");
+  const [receiptItems, setReceiptItems] = useState([]);
+  const [receiptPeriodoTexto, setReceiptPeriodoTexto] = useState("");
+  const [generatingReceipt, setGeneratingReceipt] = useState(false);
 
   const [currentMonth, setCurrentMonth] = useState(() => {
     const today = new Date();
@@ -765,6 +776,106 @@ export default function Nominas() {
     });
   };
 
+  // Generar vista previa / PDF de recibos de nómina (uno o todos)
+  const openReciboPreview = async (items, title, customPeriodo = null) => {
+    if (!items || items.length === 0) {
+      toast({
+        title: "Sin empleados",
+        description: "No hay colaboradores disponibles para generar recibos de nómina.",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    const periodoTextoFinal =
+      customPeriodo !== null
+        ? customPeriodo
+        : buildPeriodoPagoTexto({
+            periodType,
+            periodSub,
+            startDay,
+            endDay,
+            monthIndex: month,
+            year,
+          });
+
+    setGeneratingReceipt(true);
+    setReceiptItems(items);
+    setReceiptPreviewTitle(title);
+    setReceiptPeriodoTexto(periodoTextoFinal);
+    setReceiptPreviewOpen(true);
+
+    try {
+      const result = await generateRecibosNominaPDF(items, {
+        periodType,
+        periodSub,
+        startDay,
+        endDay,
+        monthIndex: month,
+        year,
+        periodKey: getPeriodKey(),
+        periodoTexto: periodoTextoFinal,
+        returnDoc: true,
+      });
+
+      setReceiptPdfDoc(result.doc);
+      setReceiptPreviewUrl(result.blobUrl);
+      setReceiptFilename(result.filename);
+    } catch (err) {
+      console.error("Error al generar recibo de nómina PDF:", err);
+      toast({
+        title: "Error al generar PDF",
+        description: err.message || "No se pudo generar el recibo de nómina.",
+        variant: "destructive",
+      });
+      setReceiptPreviewOpen(false);
+    } finally {
+      setGeneratingReceipt(false);
+    }
+  };
+
+  const handleOpenSingleReciboPDF = (emp, index) => {
+    const calc = calculatePayroll(emp, index);
+    openReciboPreview([calc], `Recibo de Nómina - ${calc.nombre}`);
+  };
+
+  const handleOpenAllRecibosPDF = () => {
+    const calcs = sortedEmployees.map((emp, idx) => calculatePayroll(emp, idx));
+    openReciboPreview(
+      calcs,
+      `Recibos de Nómina (${calcs.length} colaboradores) - ${getPeriodLabel()}`
+    );
+  };
+
+  const handleRegenerateReciboWithPeriodo = () => {
+    if (receiptItems.length === 0) return;
+    openReciboPreview(receiptItems, receiptPreviewTitle, receiptPeriodoTexto);
+  };
+
+  const handlePrintReciboPDF = () => {
+    if (!receiptPreviewUrl) return;
+    const printWin = window.open(receiptPreviewUrl, "_blank");
+    if (printWin) {
+      printWin.addEventListener("load", () => {
+        try {
+          printWin.focus();
+          printWin.print();
+        } catch {
+          // Algunos visores PDF del navegador manejan la impresión desde su propia barra
+        }
+      });
+    }
+  };
+
+  const handleDownloadReciboPDF = () => {
+    if (!receiptPdfDoc || !receiptFilename) return;
+    receiptPdfDoc.save(receiptFilename);
+    toast({
+      title: "Recibo PDF descargado",
+      description: `Se descargó ${receiptFilename}.`,
+    });
+  };
+
   if (!canView("inicio")) return <AccessRestricted />;
 
   // Filtered employees for search
@@ -960,6 +1071,15 @@ export default function Nominas() {
           </div>
 
           {/* Action buttons */}
+          <Button 
+            variant="outline"
+            onClick={handleOpenAllRecibosPDF} 
+            disabled={loading || sortedEmployees.length === 0 || generatingReceipt} 
+            className="gap-1.5 font-semibold text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50 border-indigo-300"
+          >
+            <Printer className="w-4 h-4 text-indigo-600" /> Recibos PDF ({sortedEmployees.length})
+          </Button>
+
           <Button 
             variant="outline"
             onClick={handleExportCSV} 
@@ -1305,14 +1425,25 @@ export default function Nominas() {
                             {calc.formaPago}
                           </TableCell>
                           <TableCell className="text-center">
-                            <Button 
-                              variant="outline" 
-                              size="sm" 
-                              className="h-8 gap-1 text-xs font-medium"
-                              onClick={() => setSelectedEmpForModal({ emp, index })}
-                            >
-                              <SlidersHorizontal className="w-3.5 h-3.5 text-primary" /> Desglose
-                            </Button>
+                            <div className="flex items-center justify-center gap-1.5">
+                              <Button 
+                                variant="outline" 
+                                size="sm" 
+                                className="h-8 gap-1 text-xs font-medium"
+                                onClick={() => setSelectedEmpForModal({ emp, index })}
+                              >
+                                <SlidersHorizontal className="w-3.5 h-3.5 text-primary" /> Desglose
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-8 gap-1 text-xs font-medium text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50 border-indigo-200"
+                                title="Descargar o imprimir recibo de nómina PDF"
+                                onClick={() => handleOpenSingleReciboPDF(emp, index)}
+                              >
+                                <Printer className="w-3.5 h-3.5 text-indigo-600" /> Recibo
+                              </Button>
+                            </div>
                           </TableCell>
                         </>
                       )}
@@ -1638,14 +1769,25 @@ export default function Nominas() {
                           <TableCell className="text-xs">{calc.quincena}</TableCell>
                           <TableCell className="text-xs">{calc.formaPago}</TableCell>
                           <TableCell className="text-center">
-                            <Button 
-                              variant="outline" 
-                              size="sm" 
-                              className="h-7 text-xs px-2"
-                              onClick={() => setSelectedEmpForModal({ emp, index })}
-                            >
-                              <Eye className="w-3.5 h-3.5 mr-1 text-primary" /> Ver
-                            </Button>
+                            <div className="flex items-center justify-center gap-1">
+                              <Button 
+                                variant="outline" 
+                                size="sm" 
+                                className="h-7 text-xs px-2"
+                                onClick={() => setSelectedEmpForModal({ emp, index })}
+                              >
+                                <Eye className="w-3.5 h-3.5 mr-1 text-primary" /> Ver
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="icon"
+                                className="h-7 w-7 text-indigo-700 hover:bg-indigo-50 border-indigo-200"
+                                title="Recibo de nómina PDF"
+                                onClick={() => handleOpenSingleReciboPDF(emp, index)}
+                              >
+                                <Printer className="w-3.5 h-3.5 text-indigo-600" />
+                              </Button>
+                            </div>
                           </TableCell>
                         </>
                       )}
@@ -1666,15 +1808,137 @@ export default function Nominas() {
           calc={calculatePayroll(selectedEmpForModal.emp, selectedEmpForModal.index)}
           mods={modificaciones[selectedEmpForModal.emp.id] || {}}
           onUpdateField={(field, val) => handleModifierChange(selectedEmpForModal.emp.id, field, val)}
+          onOpenRecibo={() => handleOpenSingleReciboPDF(selectedEmpForModal.emp, selectedEmpForModal.index)}
           onClose={() => setSelectedEmpForModal(null)}
         />
       )}
+
+      {/* Modal Vista Previa / Impresión / Descarga de Recibos PDF */}
+      <Dialog open={receiptPreviewOpen} onOpenChange={setReceiptPreviewOpen}>
+        <DialogContent className="max-w-5xl w-[95vw] h-[92vh] flex flex-col p-4 sm:p-6">
+          <DialogHeader className="pb-2 border-b border-border shrink-0">
+            <div className="flex items-center justify-between gap-4 pr-8">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-5 h-5 text-indigo-600 shrink-0" />
+                <DialogTitle className="text-base sm:text-lg font-bold truncate">
+                  {receiptPreviewTitle || "Recibo de Nómina"}
+                </DialogTitle>
+              </div>
+              <Badge variant="outline" className="hidden sm:inline-flex text-xs shrink-0">
+                {receiptItems.length === 1 ? "1 Página (Carta)" : `${receiptItems.length} Páginas (Carta)`}
+              </Badge>
+            </div>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Todos los campos del recibo y autorización de retención se llenan automáticamente. Solo imprime o descarga el PDF.
+            </DialogDescription>
+
+            {/* Campo opcional para ajustar el texto del periodo impreso si se requiere */}
+            <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="flex items-center gap-2 flex-1">
+                <span className="text-xs font-semibold text-muted-foreground whitespace-nowrap">
+                  Periodo impreso:
+                </span>
+                <Input
+                  value={receiptPeriodoTexto}
+                  onChange={(e) => setReceiptPeriodoTexto(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleRegenerateReciboWithPeriodo();
+                  }}
+                  placeholder="Ej: Del 04 de NOVIEMBRE al 18 de NOVIEMBRE 2026"
+                  className="h-8 text-xs"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {periodType === "quincenal" && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={generatingReceipt}
+                      onClick={() => {
+                        const txt = buildPeriodoPagoTexto({ periodType: "quincenal", periodSub: "1", monthIndex: month, year });
+                        openReciboPreview(receiptItems, receiptPreviewTitle, txt);
+                      }}
+                      className="h-8 text-xs px-2.5"
+                    >
+                      Corte 03
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={generatingReceipt}
+                      onClick={() => {
+                        const txt = buildPeriodoPagoTexto({ periodType: "quincenal", periodSub: "2", monthIndex: month, year });
+                        openReciboPreview(receiptItems, receiptPreviewTitle, txt);
+                      }}
+                      className="h-8 text-xs px-2.5"
+                    >
+                      Corte 18
+                    </Button>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={generatingReceipt}
+                  onClick={handleRegenerateReciboWithPeriodo}
+                  className="h-8 text-xs shrink-0"
+                >
+                  {generatingReceipt ? "Actualizando..." : "Actualizar"}
+                </Button>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="flex-1 w-full my-2 bg-muted/30 rounded-xl overflow-hidden border border-border min-h-0">
+            {generatingReceipt || !receiptPreviewUrl ? (
+              <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground text-sm">
+                <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
+                Generando recibo de nómina en PDF...
+              </div>
+            ) : (
+              <iframe
+                src={receiptPreviewUrl}
+                className="w-full h-full border-0 rounded-lg"
+                title="Vista previa del recibo de nómina"
+              />
+            )}
+          </div>
+
+          <DialogFooter className="pt-2 border-t border-border flex flex-row items-center justify-between gap-2 w-full shrink-0">
+            <Button variant="outline" onClick={() => setReceiptPreviewOpen(false)}>
+              Cerrar
+            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                disabled={generatingReceipt || !receiptPreviewUrl}
+                onClick={handlePrintReciboPDF}
+              >
+                <Printer className="w-4 h-4 mr-1.5" />
+                Imprimir
+              </Button>
+              <Button
+                disabled={generatingReceipt || !receiptPdfDoc}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+                onClick={handleDownloadReciboPDF}
+              >
+                <Download className="w-4 h-4 mr-1.5" />
+                Descargar PDF
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
 // Modal component to view and adjust each employee's complete 39 fields
-function DetalleNominaModal({ emp, index, calc, mods, onUpdateField, onClose }) {
+function DetalleNominaModal({ emp, index, calc, mods, onUpdateField, onOpenRecibo, onClose }) {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState("percepciones");
 
@@ -2058,9 +2322,21 @@ function DetalleNominaModal({ emp, index, calc, mods, onUpdateField, onClose }) 
               <span className="text-2xl font-black text-primary">${calc.totalAPagar.toFixed(2)}</span>
             </div>
           </div>
-          <Button onClick={onClose} className="w-full sm:w-auto">
-            Aceptar y Cerrar Desglose
-          </Button>
+          <div className="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto">
+            {onOpenRecibo && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onOpenRecibo}
+                className="w-full sm:w-auto gap-1.5 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50 border-indigo-300 font-semibold"
+              >
+                <Printer className="w-4 h-4 text-indigo-600" /> Recibo PDF
+              </Button>
+            )}
+            <Button onClick={onClose} className="w-full sm:w-auto">
+              Aceptar y Cerrar Desglose
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
