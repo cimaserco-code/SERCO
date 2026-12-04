@@ -26,7 +26,8 @@ const tableMap = {
   Gasolina: 'gasolina',
   Automovil: 'automoviles',
   Agenda: 'agenda',
-  ReporteCliente: 'reportes_cliente'
+  ReporteCliente: 'reportes_cliente',
+  ReporteSaldoDiario: 'reportes_saldo_diario'
 };
 
 function formatSupabaseError(error) {

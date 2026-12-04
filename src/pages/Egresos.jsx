@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { sercoApi } from "@/api/sercoClient";
 import { supabase } from "@/lib/supabaseClient";
 import { getRecargaVigenciaDias, getFechaVencimientoRecarga } from "@/lib/recargasUtils";
-import { Plus, Search, ChevronLeft, ChevronRight, Smartphone, Car, Fuel, Clock } from "lucide-react";
+import { Plus, Search, ChevronLeft, ChevronRight, Smartphone, Car, Fuel, Clock, Wallet } from "lucide-react";
 import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from "@/components/ui/table";
@@ -25,6 +25,7 @@ import SedeSelector from "@/components/SedeSelector";
 import { usePermissions } from "@/lib/PermissionsContext";
 import AccessRestricted from "@/components/AccessRestricted";
 import { useToast } from "@/components/ui/use-toast";
+import SaldoDiarioTab from "@/components/egresos/SaldoDiarioTab";
 
 const emptyEgresoForm = { concepto: "", descripcion: "", monto: "", fecha: "", dia_vencimiento: "", mensual: false, estado: "pendiente", sede_id: "" };
 const emptySaldoForm = {
@@ -71,7 +72,11 @@ export default function Egresos() {
   const { sedeFilter, defaultSedeId } = useSedeScope();
   const { canView, can } = usePermissions();
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState("egresos");
+  const [activeTab, setActiveTab] = useState(() => {
+    const tabParam = searchParams.get("tab");
+    if (tabParam === "saldo" || tabParam === "saldo_diario") return "saldo_diario";
+    return "egresos";
+  });
   const [automovilTab, setAutomovilTab] = useState("vehiculos");
 
   // Egresos state
@@ -903,8 +908,12 @@ export default function Egresos() {
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full sm:w-[520px] grid-cols-3">
+        <TabsList className="grid w-full sm:w-[640px] grid-cols-4">
           <TabsTrigger value="egresos">Egresos</TabsTrigger>
+          <TabsTrigger value="saldo_diario" className="flex items-center gap-1">
+            <Wallet className="h-3.5 w-3.5" />
+            <span>Saldo</span>
+          </TabsTrigger>
           <TabsTrigger value="saldos" className="flex items-center gap-1">
             <Smartphone className="h-3.5 w-3.5" />
             <span>Celulares</span>
@@ -1197,6 +1206,24 @@ export default function Egresos() {
           </div>
             </TabsContent>
           </Tabs>
+        </TabsContent>
+
+        {/* ════════════════════════════ SALDO DIARIO TAB ════════════════════════════ */}
+        <TabsContent value="saldo_diario" className="mt-4">
+          <SaldoDiarioTab
+            currentMonth={currentMonth}
+            sedes={sedes}
+            defaultSedeId={defaultSedeId}
+            sedeFilter={sedeFilter}
+            egresos={items}
+            recargas={recargas}
+            saldosCelular={saldos}
+            mantenimientos={mantenimientos}
+            gasolinas={gasolinas}
+            canCreate={can("egresos", "create")}
+            canEdit={can("egresos", "edit")}
+            canDelete={can("egresos", "delete")}
+          />
         </TabsContent>
       </Tabs>
 

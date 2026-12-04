@@ -81,6 +81,7 @@ export const OVERVIEW_SCOPE_CONFIG = {
     showInventarioFinanzas: true,
     showInventarioCard: true,
     showSupervision: true,
+    showSaldoDiario: true,
   },
   rh: {
     scope: "rh",
@@ -99,6 +100,7 @@ export const OVERVIEW_SCOPE_CONFIG = {
     showInventarioFinanzas: false,
     showInventarioCard: false,
     showSupervision: false,
+    showSaldoDiario: false,
   },
   finanzas: {
     scope: "finanzas",
@@ -117,6 +119,7 @@ export const OVERVIEW_SCOPE_CONFIG = {
     showInventarioFinanzas: true,
     showInventarioCard: true,
     showSupervision: false,
+    showSaldoDiario: true,
   },
   operativo: {
     scope: "operativo",
@@ -135,6 +138,7 @@ export const OVERVIEW_SCOPE_CONFIG = {
     showInventarioFinanzas: false,
     showInventarioCard: true,
     showSupervision: true,
+    showSaldoDiario: false,
   },
 };
 

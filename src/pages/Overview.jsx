@@ -46,8 +46,12 @@ import {
   FileSpreadsheet,
   Sparkles,
   AlertCircle,
+  Wallet,
+  Eye,
+  FileCheck2,
 } from "lucide-react";
 import { getFacturasExtrasByMes } from "@/lib/facturasExtras";
+import { fetchReportesSaldoDiario } from "@/lib/saldoDiario";
 import {
   generateOverviewPDFReport,
   generateOverviewExcelReport,
@@ -68,6 +72,7 @@ export default function Overview() {
   const [lastSyncTime, setLastSyncTime] = useState(() => new Date());
   const [morososModalOpen, setMorososModalOpen] = useState(false);
   const [comprasModalOpen, setComprasModalOpen] = useState(false);
+  const [selectedSaldoReport, setSelectedSaldoReport] = useState(null);
   const [generatingPdf, setGeneratingPdf] = useState(false);
 
   const [currentMonth, setCurrentMonth] = useState(() => {
@@ -95,6 +100,7 @@ export default function Overview() {
     agenda: [],
     reportesSupervision: [],
     facturasExtras: [],
+    reportesSaldoDiario: [],
   });
 
   useEffect(() => {
@@ -114,6 +120,7 @@ export default function Overview() {
     window.addEventListener("serco_egresos_updated", handleSync);
     window.addEventListener("serco_agenda_updated", handleSync);
     window.addEventListener("serco_facturas_extras_updated", handleSync);
+    window.addEventListener("serco_saldo_diario_updated", handleSync);
 
     return () => {
       window.removeEventListener("serco_empleados_updated", handleSync);
@@ -122,6 +129,7 @@ export default function Overview() {
       window.removeEventListener("serco_egresos_updated", handleSync);
       window.removeEventListener("serco_agenda_updated", handleSync);
       window.removeEventListener("serco_facturas_extras_updated", handleSync);
+      window.removeEventListener("serco_saldo_diario_updated", handleSync);
     };
   }, [currentMonth, sedeFilter, scope]);
 
@@ -141,6 +149,7 @@ export default function Overview() {
         scopeConfig.showNominasCard && (canView("nominas") || scope === "finanzas" || scope === "full");
       const canFetchAgenda = scopeConfig.showEntrevistas || scopeConfig.showSupervision;
       const canFetchSupervision = scopeConfig.showSupervision;
+      const canFetchSaldoDiario = scopeConfig.showSaldoDiario;
 
       const [
         emp,
@@ -157,6 +166,7 @@ export default function Overview() {
         seds,
         agendaEvents,
         repSuperv,
+        repSaldoDiario,
       ] = await Promise.all([
         (canFetchEmpleados ? sercoApi.entities.Empleado.filter(sedeFilter) : Promise.resolve([])).catch(() => []),
         (canFetchServicios ? sercoApi.entities.Servicio.filter(sedeFilter) : Promise.resolve([])).catch(() => []),
@@ -172,6 +182,7 @@ export default function Overview() {
         sercoApi.entities.Sede.list().catch(() => []),
         (canFetchAgenda && sercoApi.entities.Agenda ? sercoApi.entities.Agenda.filter(sedeFilter) : Promise.resolve([])).catch(() => []),
         (canFetchSupervision && sercoApi.entities.ReporteSupervision ? sercoApi.entities.ReporteSupervision.list() : Promise.resolve([])).catch(() => []),
+        (canFetchSaldoDiario ? fetchReportesSaldoDiario({ mes: currentMonth, sedeFilter }) : Promise.resolve([])).catch(() => []),
       ]);
 
       const monthlyExtras = scopeConfig.showCobranza ? getFacturasExtrasByMes(currentMonth) : [];
@@ -191,6 +202,7 @@ export default function Overview() {
         agenda: agendaEvents || [],
         reportesSupervision: repSuperv || [],
         facturasExtras: monthlyExtras || [],
+        reportesSaldoDiario: repSaldoDiario || [],
       });
       setSedes(seds || []);
       setLastSyncTime(new Date());
@@ -543,6 +555,43 @@ export default function Overview() {
   };
 
   const availableSedes = isSuperAdmin ? sedes : sedes.filter((s) => userSedeIds.includes(s.id));
+
+  // Reportes de Saldo Diario (Inicio y Final de Turno) filtrados por sede
+  const reportesSaldoFiltered = (rawData.reportesSaldoDiario || []).filter((r) => {
+    if (selectedSedeId === "all") return true;
+    return !r.sede_id || r.sede_id === selectedSedeId;
+  });
+  const latestSaldoReport = reportesSaldoFiltered[0] || null;
+  const saldoCerradosCount = reportesSaldoFiltered.filter((r) => r.estado === "cerrado").length;
+  const saldoAbiertosCount = reportesSaldoFiltered.filter((r) => r.estado !== "cerrado").length;
+  const totalEntradasSaldoMes = reportesSaldoFiltered.reduce((sum, r) => sum + (Number(r.total_ingresos) || 0), 0);
+  const totalSalidasSaldoMes = reportesSaldoFiltered.reduce((sum, r) => sum + (Number(r.total_egresos) || 0), 0);
+
+  const formatSaldoMoney = (v) =>
+    `$${(Number(v) || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const formatSaldoTime = (iso) => {
+    if (!iso) return "—";
+    try {
+      return new Date(iso).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return "—";
+    }
+  };
+
+  const formatSaldoDate = (dateStr) => {
+    if (!dateStr) return "—";
+    try {
+      return new Date(`${dateStr}T12:00:00`).toLocaleDateString("es-MX", {
+        weekday: "short",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+    } catch {
+      return dateStr;
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -1217,6 +1266,342 @@ export default function Overview() {
           </Card>
         )}
       </div>
+
+      {/* ══════════════════ 3. REPORTES DE SALDO DIARIO (INICIO Y FINAL DE TURNO) ══════════════════ */}
+      {scopeConfig.showSaldoDiario && (
+        <Card className="border-indigo-200/70 dark:border-indigo-900/50 shadow-sm">
+          <CardHeader className="pb-3 border-b flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <Wallet className="w-5 h-5 text-indigo-600" />
+                Reportes de Saldo Diario — Inicio y Final de Turno
+              </CardTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Seguimiento ejecutivo del saldo de dinero con el que inicia y cierra cada jornada ({formatMes(currentMonth)})
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 text-xs shrink-0"
+              onClick={() => navigate("/egresos?tab=saldo")}
+            >
+              <Wallet className="w-3.5 h-3.5 text-indigo-600" /> Abrir Saldo en Egresos
+            </Button>
+          </CardHeader>
+
+          <CardContent className="pt-4 space-y-4">
+            {/* Resumen ejecutivo rápido */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border bg-blue-50/40 dark:bg-blue-950/20 p-3">
+                <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 uppercase">
+                  Último Inicio de Turno
+                </div>
+                <div className="text-xl font-bold mt-1">
+                  {loading ? "—" : latestSaldoReport ? formatSaldoMoney(latestSaldoReport.saldo_inicial) : "Sin registros"}
+                </div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">
+                  {latestSaldoReport
+                    ? `${formatSaldoDate(latestSaldoReport.fecha)} · ${formatSaldoTime(latestSaldoReport.hora_inicio)}`
+                    : "Pendiente de apertura"}
+                </div>
+              </div>
+
+              <div className="rounded-xl border bg-emerald-50/40 dark:bg-emerald-950/20 p-3">
+                <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 uppercase">
+                  Último Final de Turno
+                </div>
+                <div className="text-xl font-bold mt-1 text-emerald-700 dark:text-emerald-400">
+                  {loading
+                    ? "—"
+                    : latestSaldoReport?.estado === "cerrado" && latestSaldoReport?.saldo_final !== null
+                    ? formatSaldoMoney(latestSaldoReport.saldo_final)
+                    : latestSaldoReport
+                    ? "Turno en curso"
+                    : "Sin registros"}
+                </div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">
+                  {latestSaldoReport?.estado === "cerrado"
+                    ? `Cerrado ${formatSaldoTime(latestSaldoReport.hora_cierre)} · ${latestSaldoReport.usuario_cierre || "—"}`
+                    : latestSaldoReport
+                    ? `Calculado actual: ${formatSaldoMoney(latestSaldoReport.saldo_calculado)}`
+                    : "Aún sin cierres"}
+                </div>
+              </div>
+
+              <div className="rounded-xl border bg-muted/30 p-3">
+                <div className="text-[11px] font-semibold text-muted-foreground uppercase">
+                  Reportes del Mes
+                </div>
+                <div className="text-xl font-bold mt-1">
+                  {loading ? "—" : reportesSaldoFiltered.length}
+                </div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">
+                  {saldoCerradosCount} cerrado(s) · {saldoAbiertosCount} en curso
+                </div>
+              </div>
+
+              <div className="rounded-xl border bg-rose-50/30 dark:bg-rose-950/20 p-3">
+                <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-400 uppercase">
+                  Movimientos en Cortes
+                </div>
+                <div className="text-lg font-bold mt-1 text-rose-600">
+                  -{loading ? "—" : formatSaldoMoney(totalSalidasSaldoMes)}
+                </div>
+                <div className="text-[11px] text-emerald-600 font-medium mt-0.5">
+                  Entradas: +{loading ? "—" : formatSaldoMoney(totalEntradasSaldoMes)}
+                </div>
+              </div>
+            </div>
+
+            {/* Tabla de Reportes Diarios */}
+            <div className="rounded-lg border overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50 text-xs text-muted-foreground border-b">
+                  <tr>
+                    <th className="text-left font-semibold py-2.5 px-3">Fecha / Sede</th>
+                    <th className="text-right font-semibold py-2.5 px-3">Inicio de Turno</th>
+                    <th className="text-right font-semibold py-2.5 px-3">Movimientos</th>
+                    <th className="text-right font-semibold py-2.5 px-3">Final de Turno</th>
+                    <th className="text-center font-semibold py-2.5 px-3">Estado</th>
+                    <th className="text-center font-semibold py-2.5 px-3">Reporte</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-xs text-muted-foreground">
+                        Cargando reportes de saldo diario...
+                      </td>
+                    </tr>
+                  ) : reportesSaldoFiltered.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-xs text-muted-foreground">
+                        No hay reportes de inicio o final de turno registrados en {formatMes(currentMonth)}.
+                      </td>
+                    </tr>
+                  ) : (
+                    reportesSaldoFiltered.map((rep) => (
+                      <tr key={rep.id} className="hover:bg-muted/40 transition-colors">
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="font-semibold text-foreground text-xs">
+                            {formatSaldoDate(rep.fecha)}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {rep.sede_nombre || "General"}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="font-bold text-blue-700 dark:text-blue-400 text-xs">
+                            {formatSaldoMoney(rep.saldo_inicial)}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">
+                            {formatSaldoTime(rep.hora_inicio)} · {rep.usuario_inicio || "—"}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap text-xs">
+                          <div className="font-medium text-rose-600">
+                            -{formatSaldoMoney(rep.total_egresos)}
+                          </div>
+                          {rep.total_ingresos > 0 && (
+                            <div className="font-medium text-emerald-600">
+                              +{formatSaldoMoney(rep.total_ingresos)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {rep.estado === "cerrado" && rep.saldo_final !== null ? (
+                            <>
+                              <div className="font-bold text-emerald-700 dark:text-emerald-400 text-xs">
+                                {formatSaldoMoney(rep.saldo_final)}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground">
+                                {formatSaldoTime(rep.hora_cierre)} · {rep.usuario_cierre || "—"}
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-xs text-amber-600 font-medium">Pendiente</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          <Badge
+                            variant="outline"
+                            className={
+                              rep.estado === "cerrado"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]"
+                                : "bg-amber-50 text-amber-700 border-amber-200 text-[10px]"
+                            }
+                          >
+                            {rep.estado === "cerrado" ? "Cerrado" : "En curso"}
+                          </Badge>
+                          {rep.estado === "cerrado" && Math.abs(rep.diferencia || 0) >= 0.01 && (
+                            <div className="text-[10px] font-semibold text-amber-600 mt-0.5">
+                              Dif: {rep.diferencia > 0 ? "+" : ""}
+                              {formatSaldoMoney(rep.diferencia)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-xs gap-1"
+                            onClick={() => setSelectedSaldoReport(rep)}
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Ver
+                          </Button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ══════════════════ MODAL DETALLE REPORTE DE SALDO DIARIO ══════════════════ */}
+      {scopeConfig.showSaldoDiario && (
+        <Dialog open={!!selectedSaldoReport} onOpenChange={(open) => !open && setSelectedSaldoReport(null)}>
+          <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col overflow-hidden p-0">
+            <DialogHeader className="px-6 pt-6 pb-3 pr-10 border-b shrink-0">
+              <DialogTitle className="flex items-center gap-2 text-base font-bold">
+                <FileCheck2 className="w-5 h-5 text-indigo-600" />
+                Reporte de Saldo Diario — {formatSaldoDate(selectedSaldoReport?.fecha)}
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Sede: <strong>{selectedSaldoReport?.sede_nombre || "General"}</strong> · Estado:{" "}
+                <strong>{selectedSaldoReport?.estado === "cerrado" ? "Final de Turno Cerrado" : "Turno En Curso"}</strong>
+              </DialogDescription>
+            </DialogHeader>
+
+            {selectedSaldoReport && (
+              <div className="px-6 py-4 space-y-4 overflow-y-auto flex-1 min-h-0">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-lg border p-3 bg-blue-50/40 dark:bg-blue-950/20 space-y-1">
+                    <div className="text-xs font-semibold text-blue-700 dark:text-blue-400">
+                      INICIO DE TURNO
+                    </div>
+                    <div className="text-xl font-bold">
+                      {formatSaldoMoney(selectedSaldoReport.saldo_inicial)}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Hora: {formatSaldoTime(selectedSaldoReport.hora_inicio)} · Por:{" "}
+                      {selectedSaldoReport.usuario_inicio || "—"}
+                    </div>
+                    {selectedSaldoReport.notas_inicio && (
+                      <div className="text-xs text-muted-foreground pt-1 border-t">
+                        {selectedSaldoReport.notas_inicio}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border p-3 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-1">
+                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                      FINAL DE TURNO
+                    </div>
+                    <div className="text-xl font-bold">
+                      {selectedSaldoReport.estado === "cerrado" && selectedSaldoReport.saldo_final !== null
+                        ? formatSaldoMoney(selectedSaldoReport.saldo_final)
+                        : "Pendiente de cierre"}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {selectedSaldoReport.estado === "cerrado"
+                        ? `Hora: ${formatSaldoTime(selectedSaldoReport.hora_cierre)} · Por: ${selectedSaldoReport.usuario_cierre || "—"}`
+                        : `Saldo calculado: ${formatSaldoMoney(selectedSaldoReport.saldo_calculado)}`}
+                    </div>
+                    {selectedSaldoReport.notas_cierre && (
+                      <div className="text-xs text-muted-foreground pt-1 border-t">
+                        {selectedSaldoReport.notas_cierre}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center bg-muted/40 rounded-lg p-2.5 text-xs border">
+                  <div>
+                    <span className="text-muted-foreground block">Entradas</span>
+                    <span className="font-bold text-emerald-600">
+                      +{formatSaldoMoney(selectedSaldoReport.total_ingresos)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block">Salidas / Egresos</span>
+                    <span className="font-bold text-rose-600">
+                      -{formatSaldoMoney(selectedSaldoReport.total_egresos)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block">Diferencia</span>
+                    <span className="font-bold">
+                      {Math.abs(selectedSaldoReport.diferencia || 0) < 0.01
+                        ? "Cuadrado ($0.00)"
+                        : formatSaldoMoney(selectedSaldoReport.diferencia)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border overflow-hidden">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/50 border-b text-muted-foreground">
+                      <tr>
+                        <th className="text-left py-2 px-3 font-semibold">Origen</th>
+                        <th className="text-left py-2 px-3 font-semibold">Concepto</th>
+                        <th className="text-right py-2 px-3 font-semibold">Monto</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {(selectedSaldoReport.movimientos_snapshot || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={3} className="py-4 text-center text-muted-foreground">
+                            Sin movimientos registrados en este corte.
+                          </td>
+                        </tr>
+                      ) : (
+                        (selectedSaldoReport.movimientos_snapshot || []).map((m, idx) => (
+                          <tr key={m.id || idx}>
+                            <td className="py-2 px-3">{m.origen}</td>
+                            <td className="py-2 px-3">
+                              <div className="font-medium text-foreground">{m.concepto}</div>
+                              {m.descripcion && (
+                                <div className="text-[11px] text-muted-foreground">{m.descripcion}</div>
+                              )}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-semibold ${
+                                m.tipo === "ingreso" ? "text-emerald-600" : "text-rose-600"
+                              }`}
+                            >
+                              {m.tipo === "ingreso" ? "+" : "-"}
+                              {formatSaldoMoney(m.monto)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <DialogFooter className="px-6 py-3 border-t shrink-0 flex justify-between w-full">
+              <Button variant="outline" size="sm" onClick={() => setSelectedSaldoReport(null)}>
+                Cerrar
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setSelectedSaldoReport(null);
+                  navigate("/egresos?tab=saldo");
+                }}
+              >
+                Ir a pestaña Saldo
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* ══════════════════ MODAL DE CARTERA VENCIDA / SERVICIOS MOROSOS ══════════════════ */}
       {scopeConfig.showMorosidad && (
